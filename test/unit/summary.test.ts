@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { FetchedPage } from '../../src/app/deps.ts';
 import { HttpError } from '../../src/app/http.ts';
-import { buildArticlePage } from '../../src/app/page-content.ts';
+import { buildArticlePage, buildPage } from '../../src/app/page-content.ts';
 import {
   extractSource,
   MAX_SOURCE_CHARS,
@@ -191,5 +191,70 @@ describe('buildArticlePage（AI が書いた Markdown）', () => {
 
   it('見出しが無ければ fallback をタイトルにする', () => {
     expect(buildArticlePage('本文だけ', '元の記事').title).toBe('元の記事');
+  });
+});
+
+describe('buildArticlePage の目次', () => {
+  const ARTICLE = `# 記事の題
+
+## 要点
+
+- ひとつめ
+
+## 構成
+
+### 管理画面
+
+### 公開側
+
+## 構成
+
+## **太字** と <b>タグ</b>
+`;
+
+  it('題の直後に、## と ### の見出しへのリンクを入れ子で並べる', () => {
+    const { html } = buildArticlePage(ARTICLE, 'fallback');
+    const toc = /<nav class="toc"[\s\S]*?<\/nav>/.exec(html)?.[0] ?? '';
+    expect(html.indexOf('<h1>記事の題</h1>')).toBeLessThan(html.indexOf('<nav class="toc"'));
+    expect(html.indexOf('<nav class="toc"')).toBeLessThan(html.indexOf('<h2 id="要点">'));
+    expect(toc).toContain(`<a href="#${encodeURIComponent('要点')}">要点</a>`);
+    expect(toc).toContain(
+      `<a href="#${encodeURIComponent('構成')}">構成</a><ol><li><a href="#${encodeURIComponent('管理画面')}">管理画面</a></li>`,
+    );
+    expect(html).toContain('<h3 id="公開側">公開側</h3>');
+  });
+
+  it('同じ見出しには、別の id を付ける', () => {
+    const { html } = buildArticlePage(ARTICLE, 'fallback');
+    expect(html).toContain('<h2 id="構成">構成</h2>');
+    expect(html).toContain('<h2 id="構成-2">構成</h2>');
+    expect(html).toContain(`href="#${encodeURIComponent('構成-2')}"`);
+  });
+
+  it('見出しの装飾とタグは、目次では文字だけにする', () => {
+    const { html } = buildArticlePage(ARTICLE, 'fallback');
+    const toc = /<nav class="toc"[\s\S]*?<\/nav>/.exec(html)?.[0] ?? '';
+    expect(toc).toContain('>太字 と タグ</a>');
+    expect(toc).not.toContain('<b>');
+    expect(toc).not.toContain('<strong>');
+  });
+
+  it('## の見出しが 1 つ以下なら、目次を出さない', () => {
+    const { html } = buildArticlePage('# 題\n\n## 要点\n\n### 小見出し\n\n本文', 'fallback');
+    expect(html).not.toContain('<nav class="toc"');
+    expect(html).toContain('<h2 id="要点">要点</h2>');
+  });
+
+  it('題が無ければ、目次を先頭に置く', () => {
+    const { html } = buildArticlePage('## 一つ目\n\n## 二つ目', 'fallback');
+    expect(html.indexOf('<nav class="toc"')).toBeLessThan(html.indexOf('<h2 id="一つ目">'));
+  });
+
+  it('ふつうの Markdown のページには、目次を付けない', () => {
+    const built = buildPage(
+      [{ path: 'index.md', body: Buffer.from(ARTICLE) }],
+      'page',
+    ).files[0]?.body.toString();
+    expect(built).not.toContain('<nav class="toc"');
   });
 });

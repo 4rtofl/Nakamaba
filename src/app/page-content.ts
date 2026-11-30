@@ -26,6 +26,19 @@ th, td { border: 1px solid #e0e0e0; padding: 6px 12px; }
 a { color: inherit; }
 `;
 
+// 要約した記事にだけ足す。目次と、目次から飛んだ先の見出しの位置
+const ARTICLE_STYLE = `
+html { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+h2, h3 { scroll-margin-top: 24px; }
+.toc { background: #f3f3f3; border-radius: 16px; padding: 16px 24px; }
+.toc-title { margin: 0 0 4px; color: #707070; font-size: 14px; font-weight: 650; }
+.toc ol { margin: 0; padding-left: 1.4em; }
+.toc li { margin: 2px 0; }
+.toc a { text-decoration: none; }
+.toc a:hover { text-decoration: underline; }
+`;
+
 function isRelativeMarkdownLink(href: string): boolean {
   return /^(?![a-z][a-z0-9+.-]*:|\/\/|#)[^?#]*\.md(?:[?#].*)?$/i.test(href);
 }
@@ -45,10 +58,18 @@ function renderMarkdown(source: string): string {
   });
 }
 
+/** 目次から飛べるよう、見出しに付ける id。目次を直後に置く見出し（記事の題）には、その HTML も持たせる */
+type ArticleHeading = Tokens.Heading & { anchorId?: string; tocAfter?: string };
+
 // 外のページを元に AI が書いた Markdown 用。生の HTML と画像を文字として出し、http(s) 以外のリンクを外す
 const articleMarked = new Marked({
   gfm: true,
   renderer: {
+    heading(token) {
+      const { tokens, depth, anchorId, tocAfter } = token as ArticleHeading;
+      const id = anchorId ? ` id="${escapeHtml(anchorId)}"` : '';
+      return `<h${depth}${id}>${this.parser.parseInline(tokens)}</h${depth}>\n${tocAfter ?? ''}`;
+    },
     html({ text }) {
       return escapeHtml(text);
     },
@@ -63,8 +84,63 @@ const articleMarked = new Marked({
   },
 });
 
+interface TocEntry {
+  depth: number;
+  text: string;
+  id: string;
+}
+
+/** 目次を出す、## の見出しの最少の数 */
+const MIN_TOC_SECTIONS = 2;
+
+function renderToc(entries: TocEntry[]): string {
+  const items: Array<{ entry: TocEntry; children: TocEntry[] }> = [];
+  for (const entry of entries) {
+    const last = items.at(-1);
+    if (entry.depth === 3 && last) last.children.push(entry);
+    else items.push({ entry, children: [] });
+  }
+  const link = (entry: TocEntry) =>
+    `<a href="#${encodeURIComponent(entry.id)}">${escapeHtml(entry.text)}</a>`;
+  const list = items
+    .map(({ entry, children }) => {
+      const nested =
+        children.length > 0
+          ? `<ol>${children.map((child) => `<li>${link(child)}</li>`).join('')}</ol>`
+          : '';
+      return `<li>${link(entry)}${nested}</li>`;
+    })
+    .join('\n');
+  return `<nav class="toc" aria-label="目次">\n<p class="toc-title">目次</p>\n<ol>\n${list}\n</ol>\n</nav>\n`;
+}
+
+/** ## と ### の見出しに id を付け、記事の題の直後に目次を置く */
 function renderArticleMarkdown(source: string): string {
-  return articleMarked.parse(source, { async: false });
+  const tokens = articleMarked.lexer(source);
+  const entries: TocEntry[] = [];
+  const used = new Set<string>();
+  let title: ArticleHeading | undefined;
+  for (const token of tokens) {
+    if (token.type !== 'heading') continue;
+    const heading = token as ArticleHeading;
+    if (heading.depth === 1) {
+      title ??= heading;
+      continue;
+    }
+    if (heading.depth > 3) continue;
+    const text = htmlToPlainText(marked.parseInline(heading.text, { async: false })) || '見出し';
+    const base = text.replace(/\s+/g, '-');
+    let id = base;
+    for (let suffix = 2; used.has(id); suffix += 1) id = `${base}-${suffix}`;
+    used.add(id);
+    heading.anchorId = id;
+    entries.push({ depth: heading.depth, text, id });
+  }
+  const sections = entries.filter((entry) => entry.depth === 2).length;
+  const toc = sections >= MIN_TOC_SECTIONS ? renderToc(entries) : '';
+  if (toc && title) title.tocAfter = toc;
+  const body = articleMarked.parser(tokens);
+  return toc && !title ? `${toc}${body}` : body;
 }
 
 function markdownTitle(source: string): string | null {
@@ -87,8 +163,9 @@ function htmlTitle(html: string): string | null {
 function wrapMarkdown(
   source: string,
   fallbackTitle: string,
-  render: (source: string) => string = renderMarkdown,
+  options: { render?: (source: string) => string; style?: string } = {},
 ): string {
+  const { render = renderMarkdown, style = '' } = options;
   const title = markdownTitle(source) ?? fallbackTitle;
   return `<!doctype html>
 <html lang="ja">
@@ -96,7 +173,7 @@ function wrapMarkdown(
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(title)}</title>
-<style>${MARKDOWN_STYLE}</style>
+<style>${MARKDOWN_STYLE}${style}</style>
 </head>
 <body>
 <main>
@@ -113,7 +190,10 @@ export function buildArticlePage(
   fallbackTitle: string,
 ): { html: string; title: string } {
   return {
-    html: wrapMarkdown(source, fallbackTitle, renderArticleMarkdown),
+    html: wrapMarkdown(source, fallbackTitle, {
+      render: renderArticleMarkdown,
+      style: ARTICLE_STYLE,
+    }),
     title: markdownTitle(source) ?? fallbackTitle,
   };
 }
