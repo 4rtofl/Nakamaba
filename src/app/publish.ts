@@ -2,8 +2,9 @@ import { SITE_ICONS } from './admin-page.ts';
 import type { Deps, OutputFile, Page, PageClaimResult, PresignedUpload, User } from './deps.ts';
 import { HttpError } from './http.ts';
 import { assertValidName } from './names.ts';
-import { buildPage } from './page-content.ts';
+import { buildArticlePage, buildPage } from './page-content.ts';
 import { renderRedirectPage } from './redirect-page.ts';
+import { extractSource, withSourceFooter } from './summary.ts';
 import { renderNotFoundPage, renderTopPage } from './top-page.ts';
 import { extractZip } from './zip.ts';
 
@@ -172,6 +173,57 @@ export async function publishRedirect(
     contentType: HTML,
   };
   return placePage(deps, pageName, [index], claim);
+}
+
+/**
+ * sourceUrl のページを AI が要約した記事を公開する。同じ名前のページがあれば置き換える。
+ * 使用量は、頼んだ人（user）が登録した sigw の個人トークンの分になる
+ */
+export async function publishSummary(
+  deps: Deps,
+  user: User,
+  pageName: string,
+  sourceUrl: string,
+): Promise<{ page: Page; url: string; isNew: boolean; truncated: boolean }> {
+  assertValidName(pageName);
+  // 要約は料金がかかるので、公開できないと分かることは先に確かめる
+  if (!canModify(user, await deps.pages.get(pageName))) throw nameTaken();
+  const personalToken = await deps.secrets.getSigwToken(user.name);
+  if (!personalToken) {
+    throw new HttpError(
+      400,
+      'sigw_token_missing',
+      '先に「sigw の個人トークン」で、自分の個人トークンを登録してください。',
+    );
+  }
+
+  const fetchedAt = deps.now();
+  const source = extractSource(await deps.webPages.fetch(sourceUrl));
+  const markdown = await deps.articleWriter.write(source, personalToken);
+  const article = buildArticlePage(
+    withSourceFooter(markdown, sourceUrl, fetchedAt),
+    source.title || pageName,
+  );
+
+  const claim = await deps.pages.claim({
+    name: pageName,
+    actor: user.name,
+    overrideOwner: user.role === 'admin',
+    title: article.title,
+    hasThumbnail: false,
+    now: deps.now().toISOString(),
+    tokenLabel: null,
+    redirectUrl: null,
+  });
+  if (!claim.claimed) throw nameTaken();
+
+  const index: OutputFile = {
+    path: 'index.html',
+    body: Buffer.from(article.html, 'utf8'),
+    contentType: HTML,
+  };
+  const result = await placePage(deps, pageName, [index], claim);
+  return { ...result, truncated: source.truncated };
 }
 
 /**

@@ -20,6 +20,7 @@
     "refresh-site": "tsx scripts/refresh-site.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "1.9.0",
     "@aws-sdk/client-cloudfront": "3.1161.0",
     "@aws-sdk/client-dynamodb": "3.1161.0",
     "@aws-sdk/client-s3": "3.1161.0",

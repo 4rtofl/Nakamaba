@@ -397,6 +397,49 @@ describe('Secrets（Parameter Store）', () => {
   });
 });
 
+describe('Secrets（sigw）', () => {
+  const TOKEN = `sgu_${'a'.repeat(32)}`;
+
+  it('個人トークンをユーザーごとの SecureString で保存し、削除を 2 回しても例外にしない', async () => {
+    const secrets = createSecrets(ssm, config.parameterPrefix);
+    await expect(secrets.getSigwToken('dave')).resolves.toBeNull();
+    await secrets.putSigwToken('dave', TOKEN);
+    await expect(secrets.getSigwToken('dave')).resolves.toBe(TOKEN);
+    const raw = await ssm.send(
+      new GetParameterCommand({ Name: `${config.parameterPrefix}/users/dave/sigw-token` }),
+    );
+    expect(raw.Parameter?.Type).toBe('SecureString');
+    await secrets.deleteSigwToken('dave');
+    await secrets.deleteSigwToken('dave');
+    await expect(secrets.getSigwToken('dave')).resolves.toBeNull();
+  });
+
+  it('送り先と要約用の sigw キーが両方そろったときだけ返す', async () => {
+    const prefix = `${config.parameterPrefix}-sigw`;
+    const secrets = createSecrets(ssm, prefix);
+    await expect(secrets.getSigwGateway()).resolves.toBeNull();
+    await ssm.send(
+      new PutParameterCommand({
+        Name: `${prefix}/sigw/base-url`,
+        Value: 'https://sigw.example.invalid/anthropic',
+        Type: 'String',
+      }),
+    );
+    await expect(secrets.getSigwGateway()).resolves.toBeNull();
+    await ssm.send(
+      new PutParameterCommand({
+        Name: `${prefix}/sigw/key`,
+        Value: `sgk_${'k'.repeat(32)}`,
+        Type: 'SecureString',
+      }),
+    );
+    await expect(secrets.getSigwGateway()).resolves.toEqual({
+      baseUrl: 'https://sigw.example.invalid/anthropic',
+      key: `sgk_${'k'.repeat(32)}`,
+    });
+  });
+});
+
 describe('Cdn（CloudFront の invalidation）', () => {
   it('指定した配信に invalidation を作る', async () => {
     const cdn = createCdn(cloudFront, config.distributionId, () => 'ref-1');

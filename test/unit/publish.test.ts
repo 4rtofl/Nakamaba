@@ -7,6 +7,7 @@ import {
   deletePage,
   publishPage,
   publishRedirect,
+  publishSummary,
   renamePage,
   writeStaticPages,
 } from '../../src/app/publish.ts';
@@ -299,6 +300,88 @@ describe('publishRedirect', () => {
 
   it('不正なページ名を拒否する', async () => {
     expect((await errorOf(redirectAs(alice, '../x'))).code).toBe('invalid_name');
+  });
+});
+
+describe('publishSummary', () => {
+  const SOURCE = 'https://example.com/post';
+  const TOKEN = `sgu_${'a'.repeat(32)}`;
+  const BODY = `<html><head><title>元の記事</title></head><body><article><p>${'本文です。'.repeat(40)}</p></article></body></html>`;
+  const summarizeAs = (user: User, name: string) => publishSummary(world.deps, user, name, SOURCE);
+
+  beforeEach(() => {
+    world.sigwTokens.set('alice', TOKEN);
+    world.sigwTokens.set('root', `sgu_${'r'.repeat(32)}`);
+    world.sourcePages.set(SOURCE, {
+      url: SOURCE,
+      contentType: 'text/html; charset=utf-8',
+      body: Buffer.from(BODY),
+    });
+  });
+
+  it('頼んだ人の個人トークンで記事を書かせ、元のページへのリンクを付けて公開し、通知する', async () => {
+    const result = await summarizeAs(alice, 'news');
+    expect(result).toMatchObject({
+      isNew: true,
+      truncated: false,
+      url: 'https://public.example.invalid/news/',
+    });
+    expect(world.articleRequests).toHaveLength(1);
+    expect(world.articleRequests[0]?.personalToken).toBe(TOKEN);
+    expect(world.articleRequests[0]?.source).toMatchObject({ url: SOURCE, title: '元の記事' });
+
+    const html = world.siteFiles.get('news/index.html')?.body.toString() ?? '';
+    expect(html).toContain('<title>要約した記事</title>');
+    expect(html).toContain(`<a href="${SOURCE}">${SOURCE}</a>`);
+    expect(html).toContain('2026年11月1日に取得したページを、AI（Claude）で要約しました。');
+    expect(world.pages.get('news')).toMatchObject({ owner: 'alice', title: '要約した記事' });
+    expect(world.notices).toEqual([
+      { title: '要約した記事', owner: 'alice', url: 'https://public.example.invalid/news/' },
+    ]);
+  });
+
+  it('記事に見出しが無ければ、元のページのタイトルをカードに使う', async () => {
+    world.article.markdown = '見出しの無い要約です。';
+    await summarizeAs(alice, 'news');
+    expect(world.pages.get('news')?.title).toBe('元の記事');
+  });
+
+  it('個人トークンを登録していなければ、ページを取得せずに 400 にする', async () => {
+    const error = await errorOf(summarizeAs(bob, 'news'));
+    expect(error).toMatchObject({ status: 400, code: 'sigw_token_missing' });
+    expect(world.fetchedUrls).toEqual([]);
+    expect(world.pages.has('news')).toBe(false);
+  });
+
+  it('他の人のページ名では、ページを取得せず、要約もしない', async () => {
+    world.sigwTokens.set('bob', `sgu_${'b'.repeat(32)}`);
+    await publishAs(alice, 'my-page');
+    expect((await errorOf(summarizeAs(bob, 'my-page'))).status).toBe(409);
+    expect(world.fetchedUrls).toEqual([]);
+    expect(world.articleRequests).toEqual([]);
+  });
+
+  it('Admin が他の人のページを置き換えると、Admin の個人トークンを使い、公開した人は変わらない', async () => {
+    await publishAs(alice, 'my-page');
+    await summarizeAs(admin, 'my-page');
+    expect(world.articleRequests[0]?.personalToken).toBe(`sgu_${'r'.repeat(32)}`);
+    expect(world.pages.get('my-page')).toMatchObject({ owner: 'alice', title: '要約した記事' });
+    expect(world.siteFiles.has('my-page/style.css')).toBe(false);
+  });
+
+  it('リダイレクトのページを置き換えると、移動先の記録を消す', async () => {
+    await publishRedirect(world.deps, alice, 'news', 'https://example.org/', 'ブログ');
+    await summarizeAs(alice, 'news');
+    expect(world.pages.get('news')).not.toHaveProperty('redirectUrl');
+  });
+
+  it('記事を書けなければ、ページ情報を作らない', async () => {
+    world.deps.articleWriter.write = async () => {
+      throw new HttpError(502, 'sigw_error', 'sigw から HTTP 500 が返りました');
+    };
+    expect((await errorOf(summarizeAs(alice, 'news'))).code).toBe('sigw_error');
+    expect(world.pages.has('news')).toBe(false);
+    expect(world.notices).toEqual([]);
   });
 });
 

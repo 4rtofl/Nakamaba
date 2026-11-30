@@ -340,6 +340,41 @@ describe('ページの API', () => {
     expect((await send(method, '/api/pages/p/redirect')).status).toBe(405);
   });
 
+  it('要約の記事を公開でき、上書きは 200 になる', async () => {
+    world.sigwTokens.set('alice', `sgu_${'a'.repeat(32)}`);
+    world.sourcePages.set('https://example.com/post', {
+      url: 'https://example.com/post',
+      contentType: 'text/html',
+      body: Buffer.from(`<p>${'本文'.repeat(100)}</p>`),
+    });
+    const created = await send('PUT', '/api/pages/news/summary', {
+      body: { url: 'https://example.com/post' },
+    });
+    expect(created.status).toBe(201);
+    expect(bodyOf(created)).toMatchObject({
+      url: 'https://public.example.invalid/news/',
+      truncated: false,
+    });
+    const again = await send('PUT', '/api/pages/news/summary', {
+      body: { url: 'https://example.com/post' },
+    });
+    expect(again.status).toBe(200);
+  });
+
+  it.each([
+    ['URL が無い', {}],
+    ['javascript: の URL', { url: 'javascript:alert(1)' }],
+  ])('要約の本文: %s は 400 にし、ページを取得しない', async (_label, body) => {
+    world.sigwTokens.set('alice', `sgu_${'a'.repeat(32)}`);
+    const response = await send('PUT', '/api/pages/news/summary', { body });
+    expect(response.status).toBe(400);
+    expect(world.fetchedUrls).toEqual([]);
+  });
+
+  it.each(['GET', 'DELETE'])('%s /api/pages/p/summary は 405 にする', async (method) => {
+    expect((await send(method, '/api/pages/p/summary')).status).toBe(405);
+  });
+
   it('ページ名を変えられ、一覧に新しい名前と URL が出る', async () => {
     await publish('alice', 'old');
     const response = await send('PUT', '/api/pages/old/rename', { body: { newName: 'new' } });
@@ -460,6 +495,51 @@ describe('ユーザーの API', () => {
   });
 });
 
+describe('sigw の個人トークンの API', () => {
+  const TOKEN = `sgu_${'Ab3'.repeat(10)}xy`;
+
+  it('登録・状態の確認・削除ができ、応答に本物の値を含めない', async () => {
+    expect(bodyOf(await send('GET', '/api/sigw-token'))).toEqual({ registered: false, hint: null });
+
+    const registered = await send('PUT', '/api/sigw-token', { body: { token: TOKEN } });
+    expect(registered.status).toBe(200);
+    expect(bodyOf(registered)).toEqual({ registered: true, hint: 'sgu_…b3xy' });
+    expect(registered.body).not.toContain(TOKEN);
+    expect(world.sigwTokens.get('alice')).toBe(TOKEN);
+
+    const status = await send('GET', '/api/sigw-token');
+    expect(bodyOf(status)).toEqual({ registered: true, hint: 'sgu_…b3xy' });
+    expect(status.body).not.toContain(TOKEN);
+
+    expect(bodyOf(await send('DELETE', '/api/sigw-token'))).toEqual({
+      registered: false,
+      hint: null,
+    });
+    expect(world.sigwTokens.has('alice')).toBe(false);
+  });
+
+  it('自分のトークンだけを扱い、Admin でもほかの人のトークンは変えられない', async () => {
+    world.sigwTokens.set('alice', TOKEN);
+    expect(bodyOf(await send('GET', '/api/sigw-token', { as: 'root' })).registered).toBe(false);
+    await send('DELETE', '/api/sigw-token', { as: 'root' });
+    expect(world.sigwTokens.get('alice')).toBe(TOKEN);
+  });
+
+  it.each([
+    ['token が無い', {}],
+    ['sigw キー', { token: `sgk_${'a'.repeat(32)}` }],
+    ['形が違う', { token: 'sgu_short' }],
+  ])('%s は 400 にし、保存しない', async (_label, body) => {
+    const response = await send('PUT', '/api/sigw-token', { body });
+    expect(response.status).toBe(400);
+    expect(world.sigwTokens.has('alice')).toBe(false);
+  });
+
+  it('/api/sigw-token の下のパスは 404 にする', async () => {
+    expect((await send('GET', '/api/sigw-token/x')).status).toBe(404);
+  });
+});
+
 describe('エージェント用のトークン', () => {
   const withToken = (token: string, body?: unknown) => ({
     as: null,
@@ -520,7 +600,11 @@ describe('エージェント用のトークン', () => {
     ['PUT', '/api/tokens'],
     ['DELETE', '/api/tokens/x'],
     ['PUT', '/api/pages/p/redirect'],
+    ['PUT', '/api/pages/p/summary'],
     ['PUT', '/api/pages/p/rename'],
+    ['GET', '/api/sigw-token'],
+    ['PUT', '/api/sigw-token'],
+    ['DELETE', '/api/sigw-token'],
     ['PUT', '/api/pages/p/unknown'],
     ['GET', '/api/unknown'],
   ])('トークンでは %s %s を 403 にし、何も変えない', async (method, path) => {
@@ -529,8 +613,15 @@ describe('エージェント用のトークン', () => {
     const before = JSON.stringify([...world.users.values(), ...world.pages.values()]);
     const tokensBefore = world.tokens.size;
 
-    const response = await send(method, path, withToken(token, { label: 'x' }));
+    world.sigwTokens.set('root', `sgu_${'r'.repeat(32)}`);
+    const response = await send(
+      method,
+      path,
+      withToken(token, { label: 'x', url: 'https://example.com/', token: `sgu_${'x'.repeat(32)}` }),
+    );
     expect(response.status).toBe(403);
+    expect(world.fetchedUrls).toEqual([]);
+    expect(world.sigwTokens.get('root')).toBe(`sgu_${'r'.repeat(32)}`);
     expect(bodyOf(response).message).toBe('この操作は、エージェント用のトークンではできません。');
     expect(JSON.stringify([...world.users.values(), ...world.pages.values()])).toBe(before);
     expect(world.tokens.size).toBe(tokensBefore);

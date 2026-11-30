@@ -155,7 +155,7 @@ describe('Lambda', () => {
   it('Node.js 24 で動き、公開の処理に足りる時間を持つ', () => {
     template.hasResourceProperties('AWS::Lambda::Function', {
       Runtime: 'nodejs24.x',
-      Timeout: 120,
+      Timeout: 300,
       MemorySize: 1024,
       Environment: {
         Variables: Match.objectLike({

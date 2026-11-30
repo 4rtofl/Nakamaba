@@ -101,11 +101,13 @@ describe('regeneratePassword', () => {
 });
 
 describe('deleteUser', () => {
-  it('ユーザーとパスワードを消す', async () => {
+  it('ユーザーとパスワードと、sigw の個人トークンを消す', async () => {
     await createUser(world.deps, 'alice', 'member');
+    world.sigwTokens.set('alice', `sgu_${'a'.repeat(32)}`);
     await deleteUser(world.deps, admin, 'alice');
     expect(world.users.has('alice')).toBe(false);
     expect(world.passwords.has('alice')).toBe(false);
+    expect(world.sigwTokens.has('alice')).toBe(false);
   });
 
   it('自分自身は消せない', async () => {

@@ -48,6 +48,8 @@ import {
   type UserStore,
 } from './deps.ts';
 import { createDiscordNotifier } from './discord.ts';
+import { createArticleWriter, type SigwGateway } from './sigw.ts';
+import { createWebPages } from './web-fetch.ts';
 
 export interface AwsConfig {
   usersTable: string;
@@ -403,8 +405,12 @@ export function createCdn(
   };
 }
 
-export function createSecrets(ssm: SSMClient, prefix: string): Secrets {
+export function createSecrets(
+  ssm: SSMClient,
+  prefix: string,
+): Secrets & { getSigwGateway(): Promise<SigwGateway | null> } {
   const passwordName = (user: string) => `${prefix}/users/${user}/password`;
+  const sigwTokenName = (user: string) => `${prefix}/users/${user}/sigw-token`;
   const read = async (name: string): Promise<string | null> => {
     try {
       const result = await ssm.send(new GetParameterCommand({ Name: name, WithDecryption: true }));
@@ -414,27 +420,40 @@ export function createSecrets(ssm: SSMClient, prefix: string): Secrets {
       throw error;
     }
   };
+  const put = async (name: string, value: string): Promise<void> => {
+    await ssm.send(
+      new PutParameterCommand({
+        Name: name,
+        Value: value,
+        Type: 'SecureString',
+        Tier: 'Standard',
+        Overwrite: true,
+      }),
+    );
+  };
+  const remove = async (name: string): Promise<void> => {
+    try {
+      await ssm.send(new DeleteParameterCommand({ Name: name }));
+    } catch (error) {
+      if (!(error instanceof ParameterNotFound)) throw error;
+    }
+  };
   return {
     getPassword: (user) => read(passwordName(user)),
-    async putPassword(user, password) {
-      await ssm.send(
-        new PutParameterCommand({
-          Name: passwordName(user),
-          Value: password,
-          Type: 'SecureString',
-          Tier: 'Standard',
-          Overwrite: true,
-        }),
-      );
-    },
-    async deletePassword(user) {
-      try {
-        await ssm.send(new DeleteParameterCommand({ Name: passwordName(user) }));
-      } catch (error) {
-        if (!(error instanceof ParameterNotFound)) throw error;
-      }
-    },
+    putPassword: (user, password) => put(passwordName(user), password),
+    deletePassword: (user) => remove(passwordName(user)),
     getDiscordWebhookUrl: () => read(`${prefix}/discord-webhook-url`),
+    getSigwToken: (user) => read(sigwTokenName(user)),
+    putSigwToken: (user, token) => put(sigwTokenName(user), token),
+    deleteSigwToken: (user) => remove(sigwTokenName(user)),
+    // 送り先と要約用の sigw キーは、Admin がデプロイの後に Parameter Store へ入れる
+    async getSigwGateway() {
+      const [baseUrl, key] = await Promise.all([
+        read(`${prefix}/sigw/base-url`),
+        read(`${prefix}/sigw/key`),
+      ]);
+      return baseUrl && key ? { baseUrl, key } : null;
+    },
   };
 }
 
@@ -460,6 +479,8 @@ export function createAwsDeps(config: AwsConfig, overrides: Partial<Deps> = {}):
       fetch,
       log,
     }),
+    webPages: createWebPages(),
+    articleWriter: createArticleWriter({ getGateway: () => secrets.getSigwGateway() }),
     limits: DEFAULT_LIMITS,
     publicBaseUrl: config.publicBaseUrl,
     uploadOrigin: config.uploadOrigin,

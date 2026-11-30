@@ -199,6 +199,35 @@ test('管理画面からリダイレクトのページを公開でき、開く�
   await context.close();
 });
 
+test('sigw の個人トークンを登録・削除でき、登録しないと要約できず、内部のアドレスは要約しない', async () => {
+  const { publicOrigin } = devState();
+  const token = `sgu_${'e2e'.repeat(10)}ab`;
+  await expect(alicePage.locator('#sigw-status')).toContainText('まだ登録していません');
+  await expect(alicePage.locator('#sigw-delete')).toBeHidden();
+
+  await alicePage.locator('#summary-name').fill('summary');
+  await alicePage.locator('#summary-url').fill(`${publicOrigin}/cats/`);
+  await alicePage.locator('#summary-button').click();
+  await expect(alicePage.locator('#status')).toContainText('個人トークンを登録してください');
+
+  await alicePage.locator('#sigw-token').fill(token);
+  await alicePage.locator('#sigw-button').click();
+  await expect(alicePage.locator('#sigw-status')).toContainText('登録済み（sgu_…2eab）');
+  await expect(alicePage.locator('#sigw-token')).toHaveValue('');
+  await expect(alicePage.locator('body')).not.toContainText(token);
+
+  // 手元の公開側は 127.0.0.1 にあるので、Lambda の中から内部へ送らせない検査で断られる
+  await alicePage.locator('#summary-name').fill('summary');
+  await alicePage.locator('#summary-url').fill(`${publicOrigin}/cats/`);
+  await alicePage.locator('#summary-button').click();
+  await expect(alicePage.locator('#status')).toContainText('この URL のサーバーには接続できません');
+  await expect(alicePage.locator('[data-page="summary"]')).toHaveCount(0);
+
+  alicePage.once('dialog', (dialog) => dialog.accept());
+  await alicePage.locator('#sigw-delete').click();
+  await expect(alicePage.locator('#sigw-status')).toContainText('まだ登録していません');
+});
+
 test('公開中のページ名を変えると、新しい URL で開け、古い URL は 404 になる', async () => {
   await publishZip(alicePage, 'rename-me', [
     { name: 'index.html', data: '<title>名前を変える</title><h1 id="h">中身</h1>' },

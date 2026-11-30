@@ -1,13 +1,16 @@
 import {
   type AgentToken,
+  type ArticleSource,
   DEFAULT_LIMITS,
   type Deps,
+  type FetchedPage,
   type NewPageNotice,
   type Page,
   type PageClaim,
   type PageClaimResult,
   type User,
 } from '../../src/app/deps.ts';
+import { HttpError } from '../../src/app/http.ts';
 import { hashPassword } from '../../src/app/passwords.ts';
 import { issueToken } from '../../src/app/tokens.ts';
 
@@ -23,6 +26,15 @@ export interface FakeWorld {
   putOrder: string[];
   uploads: Map<string, Buffer>;
   passwords: Map<string, string>;
+  /** キーはユーザー名 */
+  sigwTokens: Map<string, string>;
+  /** 取得できる Web ページ。キーは URL */
+  sourcePages: Map<string, FetchedPage>;
+  fetchedUrls: string[];
+  /** 記事を書かせた内容と、使った個人トークン */
+  articleRequests: Array<{ source: ArticleSource; personalToken: string }>;
+  /** 記事として返す Markdown */
+  article: { markdown: string };
   invalidations: string[][];
   notices: NewPageNotice[];
   logs: Array<{ message: string; detail?: unknown }>;
@@ -39,6 +51,11 @@ export function createFakeWorld(overrides: Partial<Deps> = {}): FakeWorld {
   const siteFiles = new Map<string, { body: Buffer; contentType: string }>();
   const uploads = new Map<string, Buffer>();
   const passwords = new Map<string, string>();
+  const sigwTokens = new Map<string, string>();
+  const sourcePages = new Map<string, FetchedPage>();
+  const fetchedUrls: string[] = [];
+  const articleRequests: Array<{ source: ArticleSource; personalToken: string }> = [];
+  const article = { markdown: '# 要約した記事\n\n## 要点\n\n- ひとつめ\n' };
   const invalidations: string[][] = [];
   const notices: NewPageNotice[] = [];
   const logs: Array<{ message: string; detail?: unknown }> = [];
@@ -163,6 +180,28 @@ export function createFakeWorld(overrides: Partial<Deps> = {}): FakeWorld {
         passwords.delete(user);
       },
       getDiscordWebhookUrl: async () => null,
+      getSigwToken: async (user) => sigwTokens.get(user) ?? null,
+      putSigwToken: async (user, token) => {
+        sigwTokens.set(user, token);
+      },
+      deleteSigwToken: async (user) => {
+        sigwTokens.delete(user);
+      },
+    },
+    webPages: {
+      fetch: async (url) => {
+        fetchedUrls.push(url);
+        const page = sourcePages.get(url);
+        if (!page)
+          throw new HttpError(422, 'source_fetch_failed', 'ページを取得できませんでした。');
+        return page;
+      },
+    },
+    articleWriter: {
+      write: async (source, personalToken) => {
+        articleRequests.push({ source, personalToken });
+        return article.markdown;
+      },
     },
     notifier: {
       notifyNewPage: async (notice) => {
@@ -189,6 +228,11 @@ export function createFakeWorld(overrides: Partial<Deps> = {}): FakeWorld {
     putOrder,
     uploads,
     passwords,
+    sigwTokens,
+    sourcePages,
+    fetchedUrls,
+    articleRequests,
+    article,
     invalidations,
     notices,
     logs,

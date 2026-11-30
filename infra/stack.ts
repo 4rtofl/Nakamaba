@@ -125,7 +125,8 @@ export class NakamabaStack extends Stack {
       runtime: lambda.Runtime.NODEJS_24_X,
       architecture: lambda.Architecture.ARM_64,
       memorySize: 1024,
-      timeout: Duration.minutes(2),
+      // Web ページの要約で、モデルの応答を待つ時間を含める
+      timeout: Duration.minutes(5),
       reservedConcurrentExecutions: props.reservedConcurrency,
       environment: {
         USERS_TABLE: usersTable.tableName,

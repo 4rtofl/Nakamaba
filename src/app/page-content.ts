@@ -1,4 +1,4 @@
-import { marked, type Tokens } from 'marked';
+import { Marked, marked, type Tokens } from 'marked';
 import type { OutputFile } from './deps.ts';
 import { escapeHtml, htmlToPlainText } from './html.ts';
 import { HttpError } from './http.ts';
@@ -45,6 +45,28 @@ function renderMarkdown(source: string): string {
   });
 }
 
+// 外のページを元に AI が書いた Markdown 用。生の HTML と画像を文字として出し、http(s) 以外のリンクを外す
+const articleMarked = new Marked({
+  gfm: true,
+  renderer: {
+    html({ text }) {
+      return escapeHtml(text);
+    },
+    image({ text }) {
+      return escapeHtml(text);
+    },
+    link({ href, tokens }) {
+      const text = this.parser.parseInline(tokens);
+      if (!/^https?:\/\//i.test(href)) return text;
+      return `<a href="${escapeHtml(href)}">${text}</a>`;
+    },
+  },
+});
+
+function renderArticleMarkdown(source: string): string {
+  return articleMarked.parse(source, { async: false });
+}
+
 function markdownTitle(source: string): string | null {
   for (const token of marked.lexer(source)) {
     if (token.type === 'heading') {
@@ -62,7 +84,11 @@ function htmlTitle(html: string): string | null {
   return htmlToPlainText(match[1]) || null;
 }
 
-function wrapMarkdown(source: string, fallbackTitle: string): string {
+function wrapMarkdown(
+  source: string,
+  fallbackTitle: string,
+  render: (source: string) => string = renderMarkdown,
+): string {
   const title = markdownTitle(source) ?? fallbackTitle;
   return `<!doctype html>
 <html lang="ja">
@@ -74,11 +100,22 @@ function wrapMarkdown(source: string, fallbackTitle: string): string {
 </head>
 <body>
 <main>
-${renderMarkdown(source)}
+${render(source)}
 </main>
 </body>
 </html>
 `;
+}
+
+/** 要約した記事の Markdown から、公開する index.html とカードのタイトルを作る */
+export function buildArticlePage(
+  source: string,
+  fallbackTitle: string,
+): { html: string; title: string } {
+  return {
+    html: wrapMarkdown(source, fallbackTitle, renderArticleMarkdown),
+    title: markdownTitle(source) ?? fallbackTitle,
+  };
 }
 
 function outputPathFor(path: string): string {

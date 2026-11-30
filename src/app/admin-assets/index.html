@@ -89,6 +89,40 @@
         </form>
       </section>
 
+      <section class="panel" aria-labelledby="summary-heading">
+        <h2 id="summary-heading">Web ページを要約して公開</h2>
+        <p class="hint">
+          URL のページを読み、AI（sigw を通した Claude）が日本語の記事にまとめて公開します。料金は、下で登録した sigw の個人トークンの持ち主（あなた）の使用量になります。1〜3 分ほどかかります。同じ名前で公開すると上書きします。
+        </p>
+        <form id="summary-form" class="form">
+          <label>
+            <span>ページ名（英小文字・数字・ハイフン）</span>
+            <input id="summary-name" name="name" required maxlength="63" pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?" autocomplete="off" spellcheck="false" />
+          </label>
+          <label>
+            <span>要約するページの URL</span>
+            <input id="summary-url" name="url" type="url" required maxlength="2000" placeholder="https://example.com/article" autocomplete="off" spellcheck="false" />
+          </label>
+          <button class="primary" type="submit" id="summary-button">要約して公開する</button>
+        </form>
+      </section>
+
+      <section class="panel" aria-labelledby="sigw-heading">
+        <h2 id="sigw-heading">sigw の個人トークン</h2>
+        <p class="hint">
+          sigw の Web UI の「設定」で発行した個人トークン（<code>sgu_…</code>）です。要約の料金を、あなたの使用量として記録するために使います。登録した値は、この画面には表示しません。
+        </p>
+        <p class="hint" id="sigw-status"></p>
+        <form id="sigw-form" class="form inline">
+          <label>
+            <span>個人トークン</span>
+            <input id="sigw-token" name="token" type="password" required maxlength="36" pattern="sgu_[0-9A-Za-z]{32}" autocomplete="off" spellcheck="false" />
+          </label>
+          <button class="primary" type="submit" id="sigw-button">登録する</button>
+          <button class="danger" type="button" id="sigw-delete" hidden>削除</button>
+        </form>
+      </section>
+
       <section class="panel" aria-labelledby="pages-heading">
         <h2 id="pages-heading">公開中のページ</h2>
         <div id="pages" class="rows"></div>

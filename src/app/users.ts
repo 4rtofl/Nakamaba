@@ -93,5 +93,6 @@ export async function deleteUser(
   }
   await deps.users.delete(name);
   await deps.secrets.deletePassword(name);
+  await deps.secrets.deleteSigwToken(name);
   await revokeTokensOf(deps, name);
 }

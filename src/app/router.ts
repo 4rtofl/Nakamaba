@@ -14,10 +14,12 @@ import {
   deletePage,
   publishPage,
   publishRedirect,
+  publishSummary,
   renamePage,
   usedBytes,
 } from './publish.ts';
 import { parseRedirectTitle, parseRedirectUrl } from './redirect-page.ts';
+import { getSigwTokenStatus, parseSourceUrl, registerSigwToken } from './summary.ts';
 import { issueToken, listTokens, revokeToken } from './tokens.ts';
 import {
   createUser,
@@ -119,6 +121,13 @@ async function routePages(
     );
     return json(result.isNew ? 201 : 200, result);
   }
+  // TOKEN_ROUTES に無いので、トークンでは使えない（sigw の料金を、エージェントからは使わせない）
+  if (action === 'summary') {
+    if (request.method !== 'PUT') throw methodNotAllowed('PUT');
+    const body = parseJsonBody(request.body);
+    const result = await publishSummary(deps, user, name, parseSourceUrl(body.url));
+    return json(result.isNew ? 201 : 200, result);
+  }
   // TOKEN_ROUTES に無いので、トークンでは使えない
   if (action === 'rename') {
     if (request.method !== 'PUT') throw methodNotAllowed('PUT');
@@ -209,6 +218,26 @@ async function routeTokens(
   throw methodNotAllowed('DELETE');
 }
 
+/** 自分の sigw の個人トークン。本物の値は返さない。パスワードで認証したときだけ届く（TOKEN_ROUTES に無いため） */
+async function routeSigwToken(
+  deps: Deps,
+  user: User,
+  request: AppRequest,
+  rest: string[],
+): Promise<AppResponse> {
+  if (rest.length > 0) throw notFound();
+  if (request.method === 'GET') return json(200, await getSigwTokenStatus(deps, user));
+  if (request.method === 'PUT') {
+    const { token } = parseJsonBody(request.body);
+    return json(200, await registerSigwToken(deps, user, token));
+  }
+  if (request.method === 'DELETE') {
+    await deps.secrets.deleteSigwToken(user.name);
+    return json(200, { registered: false, hint: null });
+  }
+  throw methodNotAllowed('GET, PUT, DELETE');
+}
+
 function methodNotAllowed(allow: string): HttpError {
   return new HttpError(405, 'method_not_allowed', 'このメソッドは使えません。', { Allow: allow });
 }
@@ -260,6 +289,7 @@ async function route(deps: Deps, request: AppRequest): Promise<AppResponse> {
   }
   if (resource === 'users') return routeUsers(deps, user, request, rest);
   if (resource === 'tokens') return routeTokens(deps, user, request, rest);
+  if (resource === 'sigw-token') return routeSigwToken(deps, user, request, rest);
   throw notFound();
 }
 

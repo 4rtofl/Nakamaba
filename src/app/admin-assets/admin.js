@@ -44,6 +44,8 @@ function showLogin() {
   $('token-issued').replaceChildren();
   $('token-issued').hidden = true;
   $('usage').textContent = '';
+  $('sigw-status').textContent = '';
+  $('sigw-delete').hidden = true;
   $('login-panel').hidden = false;
 }
 
@@ -303,6 +305,17 @@ async function refreshTokens() {
   renderTokens(tokens, currentUser);
 }
 
+function renderSigwStatus(status) {
+  $('sigw-status').textContent = status.registered
+    ? `登録済み（${status.hint}）。登録し直すと上書きします。`
+    : 'まだ登録していません。要約を使うには登録が要ります。';
+  $('sigw-delete').hidden = !status.registered;
+}
+
+async function refreshSigwToken() {
+  renderSigwStatus(await api('GET', '/api/sigw-token'));
+}
+
 function renderUsers(users, me) {
   const list = $('users');
   list.replaceChildren();
@@ -448,6 +461,58 @@ $('redirect-form').addEventListener('submit', async (event) => {
   }
 });
 
+$('summary-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const button = $('summary-button');
+  const form = event.currentTarget;
+  button.disabled = true;
+  showStatus('ページを読んで要約しています。1〜3 分ほどかかります…');
+  try {
+    const result = await api(
+      'PUT',
+      `/api/pages/${encodeURIComponent($('summary-name').value)}/summary`,
+      { url: $('summary-url').value },
+    );
+    showStatus(
+      result.truncated
+        ? `公開しました（ページが長いため、前の部分だけを要約しました）: ${result.url}`
+        : `公開しました: ${result.url}`,
+    );
+    form.reset();
+    await refreshPages();
+  } catch (error) {
+    showStatus(error.message, true);
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$('sigw-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const button = $('sigw-button');
+  const form = event.currentTarget;
+  button.disabled = true;
+  clearStatus();
+  try {
+    renderSigwStatus(await api('PUT', '/api/sigw-token', { token: $('sigw-token').value }));
+    form.reset();
+    showStatus('sigw の個人トークンを登録しました。');
+  } catch (error) {
+    showStatus(error.message, true);
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$('sigw-delete').addEventListener(
+  'click',
+  guard(async () => {
+    if (!window.confirm('sigw の個人トークンを削除しますか？要約を使えなくなります。')) return;
+    renderSigwStatus(await api('DELETE', '/api/sigw-token'));
+    showStatus('sigw の個人トークンを削除しました。');
+  }),
+);
+
 $('user-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const form = event.currentTarget;
@@ -501,6 +566,7 @@ async function enter() {
   $('app').hidden = false;
   await refreshPages();
   await refreshTokens();
+  await refreshSigwToken();
   if (isAdmin) await refreshUsers(currentUser);
 }
 

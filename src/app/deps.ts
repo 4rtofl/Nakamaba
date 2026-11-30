@@ -124,6 +124,36 @@ export interface Secrets {
   putPassword(user: string, password: string): Promise<void>;
   deletePassword(user: string): Promise<void>;
   getDiscordWebhookUrl(): Promise<string | null>;
+  /** 本人が登録した sigw の個人トークン（sgu_…）。要約の使用量を本人の分にするために使う */
+  getSigwToken(user: string): Promise<string | null>;
+  putSigwToken(user: string, token: string): Promise<void>;
+  deleteSigwToken(user: string): Promise<void>;
+}
+
+/** 要約の元にする Web ページを取得した結果 */
+export interface FetchedPage {
+  /** リダイレクトをたどった後の URL */
+  url: string;
+  contentType: string;
+  body: Buffer;
+}
+
+export interface WebPages {
+  /** 取得できないときは HttpError を投げる */
+  fetch(url: string): Promise<FetchedPage>;
+}
+
+export interface ArticleSource {
+  url: string;
+  title: string;
+  text: string;
+  /** 長すぎて、本文の後ろを切ったか */
+  truncated: boolean;
+}
+
+export interface ArticleWriter {
+  /** 要約した記事の Markdown を返す。personalToken の持ち主の使用量になる */
+  write(source: ArticleSource, personalToken: string): Promise<string>;
 }
 
 export interface NewPageNotice {
@@ -161,6 +191,8 @@ export interface Deps {
   cdn: Cdn;
   secrets: Secrets;
   notifier: Notifier;
+  webPages: WebPages;
+  articleWriter: ArticleWriter;
   limits: Limits;
   publicBaseUrl: string;
   /** 管理画面の CSP に載せる、zip の送り先のオリジン */
