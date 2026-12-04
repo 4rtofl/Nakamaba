@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { FetchedPage } from '../../src/app/deps.ts';
 import { HttpError } from '../../src/app/http.ts';
-import { buildArticlePage, buildPage } from '../../src/app/page-content.ts';
+import { buildArticlePage, buildPage, retitleArticleHtml } from '../../src/app/page-content.ts';
 import {
   extractSource,
   MAX_SOURCE_CHARS,
@@ -192,6 +192,39 @@ describe('buildArticlePage（AI が書いた Markdown）', () => {
   it('見出しが無ければ fallback をタイトルにする', () => {
     expect(buildArticlePage('本文だけ', '元の記事').title).toBe('元の記事');
   });
+
+  it('タイトルを渡すと、AI が付けた題の代わりに使う', () => {
+    const built = buildArticlePage('# AI の題\n\n本文', 'fallback', '自分で付けた題');
+    expect(built.title).toBe('自分で付けた題');
+    expect(built.html).toContain('<title>自分で付けた題</title>');
+    expect(built.html).toContain('<h1>自分で付けた題</h1>');
+    expect(built.html).not.toContain('AI の題');
+  });
+
+  it('題の見出しの装飾は、文字だけにする', () => {
+    const built = buildArticlePage('# **太字**の題\n\n本文', 'fallback');
+    expect(built.title).toBe('太字の題');
+    expect(built.html).toContain('<h1>太字の題</h1>');
+  });
+});
+
+describe('retitleArticleHtml', () => {
+  const ARTICLE = '# 元の題\n\n## 要点\n\n- ひとつめ\n\n## 詳細\n\n# 本文の中の大見出し\n';
+
+  it('<title> と最初の <h1> だけを書き換え、目次と本文は残す', () => {
+    const before = buildArticlePage(ARTICLE, 'fallback').html;
+    const after = retitleArticleHtml(before, '新しい題');
+    expect(after).toBe(buildArticlePage(ARTICLE, 'fallback', '新しい題').html);
+    expect(after).toContain('<h1>本文の中の大見出し</h1>');
+    expect(after).toContain('<nav class="toc"');
+  });
+
+  it('タグや $ を含む題でも、エスケープして文字のまま書く', () => {
+    const html = buildArticlePage(ARTICLE, 'fallback').html;
+    const after = retitleArticleHtml(html, '<b>題</b> $& $1');
+    expect(after).toContain('<title>&lt;b&gt;題&lt;/b&gt; $&amp; $1</title>');
+    expect(after).toContain('<h1>&lt;b&gt;題&lt;/b&gt; $&amp; $1</h1>');
+  });
 });
 
 describe('buildArticlePage の目次', () => {
@@ -245,8 +278,10 @@ describe('buildArticlePage の目次', () => {
     expect(html).toContain('<h2 id="要点">要点</h2>');
   });
 
-  it('題が無ければ、目次を先頭に置く', () => {
+  it('題が無ければ、fallback の題の見出しを先頭に足し、その後に目次を置く', () => {
     const { html } = buildArticlePage('## 一つ目\n\n## 二つ目', 'fallback');
+    expect(html.indexOf('<h1>fallback</h1>')).toBeGreaterThan(-1);
+    expect(html.indexOf('<h1>fallback</h1>')).toBeLessThan(html.indexOf('<nav class="toc"'));
     expect(html.indexOf('<nav class="toc"')).toBeLessThan(html.indexOf('<h2 id="一つ目">'));
   });
 

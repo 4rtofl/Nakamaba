@@ -98,6 +98,7 @@ export function createFakeWorld(overrides: Partial<Deps> = {}): FakeWorld {
           updatedAt: claim.now,
           ...(claim.tokenLabel === null ? {} : { updatedWithToken: claim.tokenLabel }),
           ...(claim.redirectUrl === null ? {} : { redirectUrl: claim.redirectUrl }),
+          ...(claim.sourceUrl === null ? {} : { sourceUrl: claim.sourceUrl }),
         };
         pages.set(claim.name, page);
         return { claimed: true, page, isNew: previous === undefined };
@@ -108,6 +109,12 @@ export function createFakeWorld(overrides: Partial<Deps> = {}): FakeWorld {
         if (current.updatedAt !== page.updatedAt) return false;
         pages.delete(page.name);
         pages.set(newName, { ...current, name: newName });
+        return true;
+      },
+      setTitle: async (page, title) => {
+        const current = pages.get(page.name);
+        if (current?.owner !== page.owner || current.updatedAt !== page.updatedAt) return false;
+        pages.set(page.name, { ...current, title });
         return true;
       },
       delete: async (name) => {
@@ -134,6 +141,11 @@ export function createFakeWorld(overrides: Partial<Deps> = {}): FakeWorld {
         if (failSiteFilePut.key === key) throw new Error('S3 に書けません');
         putOrder.push(key);
         siteFiles.set(key, { body: Buffer.from(body), contentType });
+      },
+      read: async (key) => {
+        const file = siteFiles.get(key);
+        if (!file) throw new Error(`no site file ${key}`);
+        return file.body;
       },
       list: async (prefix) => [...siteFiles.keys()].filter((key) => key.startsWith(prefix)),
       totalBytes: async (prefix) =>

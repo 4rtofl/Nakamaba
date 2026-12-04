@@ -1,4 +1,4 @@
-import { Marked, marked, type Tokens } from 'marked';
+import { Marked, marked, type Token, type Tokens } from 'marked';
 import type { OutputFile } from './deps.ts';
 import { escapeHtml, htmlToPlainText } from './html.ts';
 import { HttpError } from './http.ts';
@@ -58,17 +58,22 @@ function renderMarkdown(source: string): string {
   });
 }
 
-/** 目次から飛べるよう、見出しに付ける id。目次を直後に置く見出し（記事の題）には、その HTML も持たせる */
-type ArticleHeading = Tokens.Heading & { anchorId?: string; tocAfter?: string };
+/**
+ * 目次から飛べるよう、見出しに付ける id。記事の題の見出しには、書き出す題の文字と、
+ * 直後に置く目次の HTML を持たせる
+ */
+type ArticleHeading = Tokens.Heading & { anchorId?: string; titleText?: string; tocAfter?: string };
 
 // 外のページを元に AI が書いた Markdown 用。生の HTML と画像を文字として出し、http(s) 以外のリンクを外す
 const articleMarked = new Marked({
   gfm: true,
   renderer: {
     heading(token) {
-      const { tokens, depth, anchorId, tocAfter } = token as ArticleHeading;
+      const { tokens, depth, anchorId, titleText, tocAfter } = token as ArticleHeading;
       const id = anchorId ? ` id="${escapeHtml(anchorId)}"` : '';
-      return `<h${depth}${id}>${this.parser.parseInline(tokens)}</h${depth}>\n${tocAfter ?? ''}`;
+      const inner =
+        titleText === undefined ? this.parser.parseInline(tokens) : escapeHtml(titleText);
+      return `<h${depth}${id}>${inner}</h${depth}>\n${tocAfter ?? ''}`;
     },
     html({ text }) {
       return escapeHtml(text);
@@ -114,21 +119,28 @@ function renderToc(entries: TocEntry[]): string {
   return `<nav class="toc" aria-label="目次">\n<p class="toc-title">目次</p>\n<ol>\n${list}\n</ol>\n</nav>\n`;
 }
 
-/** ## と ### の見出しに id を付け、記事の題の直後に目次を置く */
-function renderArticleMarkdown(source: string): string {
-  const tokens = articleMarked.lexer(source);
+function plainHeadingText(heading: Tokens.Heading): string {
+  return htmlToPlainText(marked.parseInline(heading.text, { async: false }));
+}
+
+function firstTitleHeading(tokens: Token[]): ArticleHeading | undefined {
+  return tokens.find(
+    (token): token is ArticleHeading => token.type === 'heading' && token.depth === 1,
+  );
+}
+
+/**
+ * ## と ### の見出しに id を付け、記事の題の直後に目次を置く。
+ * 題は title で書き、# の見出しが無ければ先頭に足す（後から題を書き換えられるように）
+ */
+function renderArticleMarkdown(tokens: Token[], title: string): string {
   const entries: TocEntry[] = [];
   const used = new Set<string>();
-  let title: ArticleHeading | undefined;
   for (const token of tokens) {
     if (token.type !== 'heading') continue;
     const heading = token as ArticleHeading;
-    if (heading.depth === 1) {
-      title ??= heading;
-      continue;
-    }
-    if (heading.depth > 3) continue;
-    const text = htmlToPlainText(marked.parseInline(heading.text, { async: false })) || '見出し';
+    if (heading.depth === 1 || heading.depth > 3) continue;
+    const text = plainHeadingText(heading) || '見出し';
     const base = text.replace(/\s+/g, '-');
     let id = base;
     for (let suffix = 2; used.has(id); suffix += 1) id = `${base}-${suffix}`;
@@ -138,9 +150,13 @@ function renderArticleMarkdown(source: string): string {
   }
   const sections = entries.filter((entry) => entry.depth === 2).length;
   const toc = sections >= MIN_TOC_SECTIONS ? renderToc(entries) : '';
-  if (toc && title) title.tocAfter = toc;
-  const body = articleMarked.parser(tokens);
-  return toc && !title ? `${toc}${body}` : body;
+  const titleHeading = firstTitleHeading(tokens);
+  if (titleHeading) {
+    titleHeading.titleText = title;
+    titleHeading.tocAfter = toc;
+    return articleMarked.parser(tokens);
+  }
+  return `<h1>${escapeHtml(title)}</h1>\n${toc}${articleMarked.parser(tokens)}`;
 }
 
 function markdownTitle(source: string): string | null {
@@ -163,10 +179,10 @@ function htmlTitle(html: string): string | null {
 function wrapMarkdown(
   source: string,
   fallbackTitle: string,
-  options: { render?: (source: string) => string; style?: string } = {},
+  options: { render?: (source: string) => string; style?: string; title?: string } = {},
 ): string {
   const { render = renderMarkdown, style = '' } = options;
-  const title = markdownTitle(source) ?? fallbackTitle;
+  const title = options.title ?? markdownTitle(source) ?? fallbackTitle;
   return `<!doctype html>
 <html lang="ja">
 <head>
@@ -184,18 +200,35 @@ ${render(source)}
 `;
 }
 
-/** 要約した記事の Markdown から、公開する index.html とカードのタイトルを作る */
+/**
+ * 要約した記事の Markdown から、公開する index.html とカードのタイトルを作る。
+ * 題は title、無ければ Markdown の # の見出し、それも無ければ fallbackTitle にする
+ */
 export function buildArticlePage(
   source: string,
   fallbackTitle: string,
+  title?: string | null,
 ): { html: string; title: string } {
+  const tokens = articleMarked.lexer(source);
+  const heading = firstTitleHeading(tokens);
+  const articleTitle = title || (heading ? plainHeadingText(heading) : '') || fallbackTitle;
   return {
     html: wrapMarkdown(source, fallbackTitle, {
-      render: renderArticleMarkdown,
+      render: () => renderArticleMarkdown(tokens, articleTitle),
       style: ARTICLE_STYLE,
+      title: articleTitle,
     }),
-    title: markdownTitle(source) ?? fallbackTitle,
+    title: articleTitle,
   };
+}
+
+/** buildArticlePage で作った index.html の題（<title> と最初の <h1>）を書き換える */
+export function retitleArticleHtml(html: string, title: string): string {
+  const escaped = escapeHtml(title);
+  // 置き換える文字列の $& などを特別扱いさせないよう、関数で返す
+  return html
+    .replace(/<title>[\s\S]*?<\/title>/, () => `<title>${escaped}</title>`)
+    .replace(/<h1\b[^>]*>[\s\S]*?<\/h1>/, () => `<h1>${escaped}</h1>`);
 }
 
 function outputPathFor(path: string): string {

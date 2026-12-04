@@ -2,7 +2,6 @@ import { escapeHtml } from './html.ts';
 import { HttpError } from './http.ts';
 
 const MAX_URL_LENGTH = 2000;
-const MAX_TITLE_LENGTH = 200;
 
 /** 移動先の URL を検査し、正規化した形で返す。http と https だけを通す */
 export function parseRedirectUrl(value: unknown): string {
@@ -28,19 +27,6 @@ export function parseRedirectUrl(value: unknown): string {
     );
   }
   return url.href;
-}
-
-/** 空か無ければ fallback（ページ名）にする */
-export function parseRedirectTitle(value: unknown, fallback: string): string {
-  if (value === undefined || value === null) return fallback;
-  if (typeof value !== 'string') {
-    throw new HttpError(400, 'invalid_title', 'タイトルは文字列で入れてください。');
-  }
-  const title = value.replace(/\s+/g, ' ').trim();
-  if (Array.from(title).length > MAX_TITLE_LENGTH) {
-    throw new HttpError(400, 'invalid_title', `タイトルは ${MAX_TITLE_LENGTH} 文字までです。`);
-  }
-  return title || fallback;
 }
 
 /**

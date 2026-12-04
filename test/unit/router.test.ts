@@ -371,6 +371,23 @@ describe('ページの API', () => {
     expect(world.fetchedUrls).toEqual([]);
   });
 
+  it.each([
+    ['タイトルを入れる', '  自分で\n付けた題 ', '自分で 付けた題'],
+    ['タイトルが空白だけ', '   ', '要約した記事'],
+  ])('要約: %s と、カードの題は「%s」から「%s」になる', async (_label, title, expected) => {
+    world.sigwTokens.set('alice', `sgu_${'a'.repeat(32)}`);
+    world.sourcePages.set('https://example.com/post', {
+      url: 'https://example.com/post',
+      contentType: 'text/html',
+      body: Buffer.from(`<p>${'本文'.repeat(100)}</p>`),
+    });
+    const response = await send('PUT', '/api/pages/news/summary', {
+      body: { url: 'https://example.com/post', title },
+    });
+    expect(response.status).toBe(201);
+    expect(world.pages.get('news')?.title).toBe(expected);
+  });
+
   it.each(['GET', 'DELETE'])('%s /api/pages/p/summary は 405 にする', async (method) => {
     expect((await send(method, '/api/pages/p/summary')).status).toBe(405);
   });
@@ -395,6 +412,33 @@ describe('ページの API', () => {
 
   it.each(['GET', 'DELETE'])('%s /api/pages/p/rename は 405 にする', async (method) => {
     expect((await send(method, '/api/pages/p/rename')).status).toBe(405);
+  });
+
+  it('タイトルを変えられ、一覧に新しいタイトルが出る', async () => {
+    await publish('alice', 'p');
+    const response = await send('PUT', '/api/pages/p/title', { body: { title: ' 新しい題 ' } });
+    expect(response.status).toBe(200);
+    expect(bodyOf(response).page).toMatchObject({ name: 'p', title: '新しい題' });
+    const [page] = bodyOf(await send('GET', '/api/pages')).pages;
+    expect(page).toMatchObject({ name: 'p', title: '新しい題' });
+  });
+
+  it.each([
+    ['title が無い', {}],
+    ['title が空白だけ', { title: '  ' }],
+    ['title が数値', { title: 1 }],
+    ['title が 201 文字', { title: 'あ'.repeat(201) }],
+  ])('タイトルの変更の本文: %s は 400 にする', async (_label, body) => {
+    await publish('alice', 'p');
+    const before = world.pages.get('p')?.title;
+    const response = await send('PUT', '/api/pages/p/title', { body });
+    expect(response.status).toBe(400);
+    expect(bodyOf(response).error).toBe('invalid_title');
+    expect(world.pages.get('p')?.title).toBe(before);
+  });
+
+  it.each(['GET', 'DELETE'])('%s /api/pages/p/title は 405 にする', async (method) => {
+    expect((await send(method, '/api/pages/p/title')).status).toBe(405);
   });
 
   it('エンコードされたスラッシュでページ名を偽れない', async () => {
@@ -602,6 +646,7 @@ describe('エージェント用のトークン', () => {
     ['PUT', '/api/pages/p/redirect'],
     ['PUT', '/api/pages/p/summary'],
     ['PUT', '/api/pages/p/rename'],
+    ['PUT', '/api/pages/p/title'],
     ['GET', '/api/sigw-token'],
     ['PUT', '/api/sigw-token'],
     ['DELETE', '/api/sigw-token'],

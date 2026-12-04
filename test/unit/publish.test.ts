@@ -9,6 +9,7 @@ import {
   publishRedirect,
   publishSummary,
   renamePage,
+  retitlePage,
   writeStaticPages,
 } from '../../src/app/publish.ts';
 import { createFakeWorld, type FakeWorld, TEST_UPLOAD_ID } from '../support/fakes.ts';
@@ -340,6 +341,22 @@ describe('publishSummary', () => {
     ]);
   });
 
+  it('タイトルを指定すると、記事の題とカードをそれにし、元の URL を記録する', async () => {
+    await publishSummary(world.deps, alice, 'news', SOURCE, '自分で付けた題');
+    const html = world.siteFiles.get('news/index.html')?.body.toString() ?? '';
+    expect(html).toContain('<title>自分で付けた題</title>');
+    expect(html).toContain('<h1>自分で付けた題</h1>');
+    expect(html).not.toContain('要約した記事');
+    expect(world.pages.get('news')).toMatchObject({ title: '自分で付けた題', sourceUrl: SOURCE });
+    expect(world.notices[0]?.title).toBe('自分で付けた題');
+  });
+
+  it('zip で上書きすると、元の URL の記録を消す', async () => {
+    await summarizeAs(alice, 'news');
+    await publishAs(alice, 'news');
+    expect(world.pages.get('news')).not.toHaveProperty('sourceUrl');
+  });
+
   it('記事に見出しが無ければ、元のページのタイトルをカードに使う', async () => {
     world.article.markdown = '見出しの無い要約です。';
     await summarizeAs(alice, 'news');
@@ -382,6 +399,99 @@ describe('publishSummary', () => {
     expect((await errorOf(summarizeAs(alice, 'news'))).code).toBe('sigw_error');
     expect(world.pages.has('news')).toBe(false);
     expect(world.notices).toEqual([]);
+  });
+});
+
+describe('retitlePage', () => {
+  const SOURCE = 'https://example.com/post';
+  const retitleAs = (user: User, name: string, title: string) =>
+    retitlePage(world.deps, user, name, title);
+
+  async function summarize(name: string) {
+    world.sigwTokens.set('alice', `sgu_${'a'.repeat(32)}`);
+    world.sourcePages.set(SOURCE, {
+      url: SOURCE,
+      contentType: 'text/html; charset=utf-8',
+      body: Buffer.from(`<title>元の記事</title><p>${'本文です。'.repeat(40)}</p>`),
+    });
+    world.article.markdown = '# AI の題\n\n## 要点\n\n- ひとつめ\n\n## 詳細\n\n本文\n';
+    await publishSummary(world.deps, alice, name, SOURCE);
+    world.notices.length = 0;
+    world.invalidations.length = 0;
+  }
+
+  it('要約した記事は、カードとページの中の題を書き換え、目次と本文は残す', async () => {
+    await summarize('news');
+    const before = world.pages.get('news');
+    const result = await retitleAs(alice, 'news', '新しい <題>');
+    expect(result).toMatchObject({
+      url: 'https://public.example.invalid/news/',
+      page: { title: '新しい <題>' },
+    });
+    expect(world.pages.get('news')).toEqual({ ...before, title: '新しい <題>' });
+
+    const html = world.siteFiles.get('news/index.html')?.body.toString() ?? '';
+    expect(html).toContain('<title>新しい &lt;題&gt;</title>');
+    expect(html).toContain('<h1>新しい &lt;題&gt;</h1>');
+    expect(html).not.toContain('AI の題');
+    expect(html).toContain('<nav class="toc"');
+    expect(html).toContain(`<a href="${SOURCE}">${SOURCE}</a>`);
+    expect(world.siteFiles.get('index.html')?.body.toString()).toContain('新しい &lt;題&gt;');
+    expect(world.invalidations).toEqual([['/news/*', '/index.html', '/']]);
+    expect(world.notices).toEqual([]);
+  });
+
+  it('リダイレクトのページは、移動用の index.html を新しい題で作り直す', async () => {
+    await publishRedirect(world.deps, alice, 'jump', 'https://example.com/', 'ブログ');
+    await retitleAs(alice, 'jump', '友人のブログ');
+    const html = world.siteFiles.get('jump/index.html')?.body.toString() ?? '';
+    expect(html).toContain('<title>友人のブログ</title>');
+    expect(html).toContain('url=https://example.com/');
+    expect(world.pages.get('jump')).toMatchObject({
+      title: '友人のブログ',
+      redirectUrl: 'https://example.com/',
+    });
+  });
+
+  it('zip で公開したページは、カードの題だけを変え、ファイルは変えない', async () => {
+    await publishAs(alice, 'my-page');
+    world.putOrder.length = 0;
+    await retitleAs(alice, 'my-page', '別の題');
+    expect(world.pages.get('my-page')?.title).toBe('別の題');
+    expect(world.siteFiles.get('my-page/index.html')?.body.toString()).toBe(
+      '<title>僕のページ</title>',
+    );
+    expect(world.putOrder.filter((key) => key.startsWith('my-page/'))).toEqual([]);
+  });
+
+  it('他の人は変えられず、Admin は変えられて、公開した人は変わらない', async () => {
+    await publishAs(alice, 'my-page');
+    expect((await errorOf(retitleAs(bob, 'my-page', '乗っ取り'))).status).toBe(403);
+    expect(world.pages.get('my-page')?.title).toBe('僕のページ');
+    await retitleAs(admin, 'my-page', 'Admin が付けた題');
+    expect(world.pages.get('my-page')).toMatchObject({
+      owner: 'alice',
+      title: 'Admin が付けた題',
+    });
+  });
+
+  it('無いページは 404、不正な名前は 400 にする', async () => {
+    expect((await errorOf(retitleAs(alice, 'nothing', '題'))).status).toBe(404);
+    expect((await errorOf(retitleAs(alice, '../x', '題'))).code).toBe('invalid_name');
+  });
+
+  it('読んだ後に上書きされていたら 409 にし、題もファイルも変えない', async () => {
+    await summarize('news');
+    const html = world.siteFiles.get('news/index.html')?.body.toString();
+    const get = world.deps.pages.get;
+    world.deps.pages.get = async (name) => {
+      const page = await get(name);
+      if (page && name === 'news') world.pages.set('news', { ...page, updatedAt: '2026-12-01' });
+      return page;
+    };
+    expect((await errorOf(retitleAs(alice, 'news', '新しい題'))).code).toBe('retitle_conflict');
+    expect(world.pages.get('news')?.title).toBe('AI の題');
+    expect(world.siteFiles.get('news/index.html')?.body.toString()).toBe(html);
   });
 });
 

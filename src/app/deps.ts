@@ -18,6 +18,8 @@ export interface Page {
   updatedWithToken?: string;
   /** 別のサイトへ移動させるページの、移動先の URL。zip で公開したページには無い */
   redirectUrl?: string;
+  /** Web ページを要約した記事のページの、元のページの URL */
+  sourceUrl?: string;
 }
 
 /** エージェント用のトークン。本物の値は保存せず、ハッシュだけを持つ */
@@ -56,6 +58,8 @@ export interface PageClaim {
   tokenLabel: string | null;
   /** 別のサイトへ移動させるページなら移動先の URL。zip で公開するなら null */
   redirectUrl: string | null;
+  /** 要約した記事のページなら元のページの URL。それ以外は null */
+  sourceUrl: string | null;
 }
 
 export type PageClaimResult = { claimed: false } | { claimed: true; page: Page; isNew: boolean };
@@ -70,6 +74,8 @@ export interface PageStore {
    * 何もせず false を返す
    */
   rename(page: Page, newName: string): Promise<boolean>;
+  /** page が消されたか、持ち主か更新日時が変わっていれば、何もせず false を返す */
+  setTitle(page: Page, title: string): Promise<boolean>;
   delete(name: string): Promise<void>;
 }
 
@@ -91,6 +97,7 @@ export interface OutputFile {
 
 export interface SiteFiles {
   put(key: string, body: Buffer | string, contentType: string): Promise<void>;
+  read(key: string): Promise<Buffer>;
   list(prefix: string): Promise<string[]>;
   totalBytes(prefix: string): Promise<number>;
   /** Content-Type を保ったまま写す */

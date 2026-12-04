@@ -165,9 +165,11 @@ export function createPageStore(documents: DynamoDBDocumentClient, tableName: st
       // パスワードで公開・更新したら、前にトークンで更新した記録を消す
       if (claim.tokenLabel === null) removes.push('updatedWithToken');
       else sets.push('updatedWithToken = :token');
-      // zip で上書きしたら、移動先の URL を消す
+      // 別の形で上書きしたら、前の形の URL を消す
       if (claim.redirectUrl === null) removes.push('redirectUrl');
       else sets.push('redirectUrl = :redirect');
+      if (claim.sourceUrl === null) removes.push('sourceUrl');
+      else sets.push('sourceUrl = :source');
       try {
         const result = await documents.send(
           new UpdateCommand({
@@ -185,6 +187,7 @@ export function createPageStore(documents: DynamoDBDocumentClient, tableName: st
               ':thumbnail': claim.hasThumbnail,
               ...(claim.tokenLabel === null ? {} : { ':token': claim.tokenLabel }),
               ...(claim.redirectUrl === null ? {} : { ':redirect': claim.redirectUrl }),
+              ...(claim.sourceUrl === null ? {} : { ':source': claim.sourceUrl }),
             },
             ReturnValues: 'ALL_OLD',
           }),
@@ -202,6 +205,7 @@ export function createPageStore(documents: DynamoDBDocumentClient, tableName: st
             updatedAt: claim.now,
             ...(claim.tokenLabel === null ? {} : { updatedWithToken: claim.tokenLabel }),
             ...(claim.redirectUrl === null ? {} : { redirectUrl: claim.redirectUrl }),
+            ...(claim.sourceUrl === null ? {} : { sourceUrl: claim.sourceUrl }),
           },
         };
       } catch (error) {
@@ -238,6 +242,28 @@ export function createPageStore(documents: DynamoDBDocumentClient, tableName: st
         return true;
       } catch (error) {
         if (error instanceof TransactionCanceledException) return false;
+        throw error;
+      }
+    },
+    async setTitle(page, title) {
+      try {
+        await documents.send(
+          new UpdateCommand({
+            TableName: tableName,
+            Key: { name: page.name },
+            UpdateExpression: 'SET title = :title',
+            ConditionExpression: '#owner = :owner AND updatedAt = :updatedAt',
+            ExpressionAttributeNames: { '#owner': 'owner' },
+            ExpressionAttributeValues: {
+              ':title': title,
+              ':owner': page.owner,
+              ':updatedAt': page.updatedAt,
+            },
+          }),
+        );
+        return true;
+      } catch (error) {
+        if (error instanceof ConditionalCheckFailedException) return false;
         throw error;
       }
     },
@@ -296,6 +322,11 @@ export function createSiteFiles(s3: S3Client, bucket: string): SiteFiles {
       await s3.send(
         new PutObjectCommand({ Bucket: bucket, Key: key, Body: body, ContentType: contentType }),
       );
+    },
+    async read(key) {
+      const result = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
+      if (!result.Body) throw new Error('S3 の応答に本文がありません');
+      return Buffer.from(await result.Body.transformToByteArray());
     },
     async list(prefix) {
       const keys: string[] = [];

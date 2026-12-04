@@ -9,6 +9,7 @@ import {
   json,
   respond,
 } from './http.ts';
+import { parsePageTitle } from './page-title.ts';
 import {
   createUpload,
   deletePage,
@@ -16,9 +17,10 @@ import {
   publishRedirect,
   publishSummary,
   renamePage,
+  retitlePage,
   usedBytes,
 } from './publish.ts';
-import { parseRedirectTitle, parseRedirectUrl } from './redirect-page.ts';
+import { parseRedirectUrl } from './redirect-page.ts';
 import { getSigwTokenStatus, parseSourceUrl, registerSigwToken } from './summary.ts';
 import { issueToken, listTokens, revokeToken } from './tokens.ts';
 import {
@@ -117,7 +119,7 @@ async function routePages(
       user,
       name,
       parseRedirectUrl(body.url),
-      parseRedirectTitle(body.title, name),
+      parsePageTitle(body.title, name),
     );
     return json(result.isNew ? 201 : 200, result);
   }
@@ -125,8 +127,21 @@ async function routePages(
   if (action === 'summary') {
     if (request.method !== 'PUT') throw methodNotAllowed('PUT');
     const body = parseJsonBody(request.body);
-    const result = await publishSummary(deps, user, name, parseSourceUrl(body.url));
+    const result = await publishSummary(
+      deps,
+      user,
+      name,
+      parseSourceUrl(body.url),
+      parsePageTitle(body.title, '') || null,
+    );
     return json(result.isNew ? 201 : 200, result);
+  }
+  // TOKEN_ROUTES に無いので、トークンでは使えない
+  if (action === 'title') {
+    if (request.method !== 'PUT') throw methodNotAllowed('PUT');
+    const title = parsePageTitle(parseJsonBody(request.body).title, '');
+    if (!title) throw new HttpError(400, 'invalid_title', 'タイトルを入れてください。');
+    return json(200, await retitlePage(deps, user, name, title));
   }
   // TOKEN_ROUTES に無いので、トークンでは使えない
   if (action === 'rename') {

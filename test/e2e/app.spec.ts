@@ -249,6 +249,31 @@ test('公開中のページ名を変えると、新しい URL で開け、古い
   expect(await top.text()).toContain('href="/renamed/"');
 });
 
+test('公開中のページのタイトルを変えると、一覧と公開側のトップとページの中の題が変わる', async () => {
+  const { publicOrigin } = devState();
+  await alicePage.locator('#redirect-name').fill('retitle-me');
+  await alicePage.locator('#redirect-url').fill('https://example.com/');
+  await alicePage.locator('#redirect-title').fill('前の題');
+  await alicePage.locator('#redirect-button').click();
+  await expect(alicePage.locator('[data-page="retitle-me"]')).toContainText('前の題');
+
+  alicePage.once('dialog', (dialog) => {
+    expect(dialog.defaultValue()).toBe('前の題');
+    return dialog.accept('新しい題');
+  });
+  await alicePage.getByRole('button', { name: 'retitle-me のタイトルを変更' }).click();
+  await expect(alicePage.locator('#status')).toContainText(
+    '「retitle-me」のタイトルを「新しい題」に変更しました。',
+  );
+  await expect(alicePage.locator('[data-page="retitle-me"]')).toContainText('新しい題');
+
+  const page = await alicePage.request.get(`${publicOrigin}/retitle-me/`);
+  expect(await page.text()).toContain('<title>新しい題</title>');
+  const top = await alicePage.request.get(`${publicOrigin}/`);
+  expect(await top.text()).toContain('新しい題');
+  expect(await top.text()).not.toContain('前の題');
+});
+
 test('公開側と管理画面でアイコンを取得できる', async ({ browser }) => {
   const { adminOrigin, publicOrigin } = devState();
   const context = await browser.newContext();

@@ -103,6 +103,10 @@
             <span>要約するページの URL</span>
             <input id="summary-url" name="url" type="url" required maxlength="2000" placeholder="https://example.com/article" autocomplete="off" spellcheck="false" />
           </label>
+          <label>
+            <span>タイトル（空なら AI が付けた題）</span>
+            <input id="summary-title" name="title" maxlength="200" autocomplete="off" />
+          </label>
           <button class="primary" type="submit" id="summary-button">要約して公開する</button>
         </form>
       </section>

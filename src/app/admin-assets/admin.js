@@ -130,6 +130,18 @@ function renderPages(pages) {
     if (page.canModify) {
       actions.append(
         element('button', {
+          text: 'タイトルを変更',
+          attrs: { type: 'button', 'aria-label': `${page.name} のタイトルを変更` },
+          onClick: guard(async () => {
+            const input = window.prompt(`「${page.name}」の新しいタイトル`, page.title);
+            const title = input?.trim();
+            if (!title || title === page.title) return;
+            await api('PUT', `/api/pages/${encodeURIComponent(page.name)}/title`, { title });
+            showStatus(`「${page.name}」のタイトルを「${title}」に変更しました。`);
+            await refreshPages();
+          }),
+        }),
+        element('button', {
           text: '名前を変更',
           attrs: { type: 'button', 'aria-label': `${page.name} の名前を変更` },
           onClick: guard(async () => {
@@ -175,6 +187,7 @@ function renderPages(pages) {
               formatDate(page.updatedAt),
               ...(page.updatedWithToken ? [`トークン「${page.updatedWithToken}」で更新`] : []),
               ...(page.redirectUrl ? [`→ ${page.redirectUrl}`] : []),
+              ...(page.sourceUrl ? [`要約: ${page.sourceUrl}`] : []),
             ].join(' ・ '),
           }),
         ),
@@ -471,7 +484,7 @@ $('summary-form').addEventListener('submit', async (event) => {
     const result = await api(
       'PUT',
       `/api/pages/${encodeURIComponent($('summary-name').value)}/summary`,
-      { url: $('summary-url').value },
+      { url: $('summary-url').value, title: $('summary-title').value },
     );
     showStatus(
       result.truncated

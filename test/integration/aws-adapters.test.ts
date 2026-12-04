@@ -85,6 +85,7 @@ describe('PageStore（DynamoDB の条件付き書き込み）', () => {
     now: '2026-11-01T00:00:00.000Z',
     tokenLabel: null,
     redirectUrl: null,
+    sourceUrl: null,
     ...overrides,
   });
 
@@ -111,6 +112,35 @@ describe('PageStore（DynamoDB の条件付き書き込み）', () => {
     );
     expect(again.claimed && again.page).not.toHaveProperty('redirectUrl');
     expect(await store.get('jump')).not.toHaveProperty('redirectUrl');
+  });
+
+  it('要約の元の URL を記録し、別の形で上書きすると消す', async () => {
+    const store = createPageStore(documents, config.pagesTable);
+    const url = 'https://example.com/post';
+    const result = await store.claim(claim({ name: 'summary', sourceUrl: url }));
+    expect(result).toMatchObject({ claimed: true, page: { sourceUrl: url } });
+    await expect(store.get('summary')).resolves.toMatchObject({ sourceUrl: url });
+
+    const again = await store.claim(
+      claim({ name: 'summary', redirectUrl: url, now: '2026-12-01T00:00:00.000Z' }),
+    );
+    expect(again.claimed && again.page).not.toHaveProperty('sourceUrl');
+    expect(await store.get('summary')).not.toHaveProperty('sourceUrl');
+  });
+
+  it('タイトルだけを変える。読んだ後に更新されたか消されていれば何も変えない', async () => {
+    const store = createPageStore(documents, config.pagesTable);
+    await store.claim(claim({ name: 'retitle', sourceUrl: 'https://example.com/' }));
+    const page = await store.get('retitle');
+    if (!page) throw new Error('ページがありません');
+
+    await expect(store.setTitle({ ...page, updatedAt: '2000-01-01' }, '古い')).resolves.toBe(false);
+    await expect(store.setTitle({ ...page, owner: 'bob' }, '他人')).resolves.toBe(false);
+    await expect(store.setTitle({ ...page, name: 'nothing' }, '無い')).resolves.toBe(false);
+    await expect(store.get('nothing')).resolves.toBeNull();
+
+    await expect(store.setTitle(page, '新しい題')).resolves.toBe(true);
+    await expect(store.get('retitle')).resolves.toEqual({ ...page, title: '新しい題' });
   });
 
   it('新規なら isNew で、公開した人と作成日を記録する', async () => {
@@ -261,6 +291,7 @@ describe('SiteFiles（S3）', () => {
     );
     expect(object.ContentType).toBe('text/html; charset=utf-8');
     expect(await object.Body?.transformToString()).toBe('<h1>日本語</h1>');
+    expect((await files.read('a/index.html')).toString('utf8')).toBe('<h1>日本語</h1>');
 
     await expect(files.list('a/')).resolves.toEqual(['a/index.html']);
     await files.delete(['a/index.html']);

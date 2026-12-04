@@ -2,7 +2,7 @@ import { SITE_ICONS } from './admin-page.ts';
 import type { Deps, OutputFile, Page, PageClaimResult, PresignedUpload, User } from './deps.ts';
 import { HttpError } from './http.ts';
 import { assertValidName } from './names.ts';
-import { buildArticlePage, buildPage } from './page-content.ts';
+import { buildArticlePage, buildPage, retitleArticleHtml } from './page-content.ts';
 import { renderRedirectPage } from './redirect-page.ts';
 import { extractSource, withSourceFooter } from './summary.ts';
 import { renderNotFoundPage, renderTopPage } from './top-page.ts';
@@ -136,6 +136,7 @@ export async function publishPage(
     now: deps.now().toISOString(),
     tokenLabel,
     redirectUrl: null,
+    sourceUrl: null,
   });
   if (!claim.claimed) throw nameTaken();
 
@@ -164,6 +165,7 @@ export async function publishRedirect(
     now: deps.now().toISOString(),
     tokenLabel: null,
     redirectUrl,
+    sourceUrl: null,
   });
   if (!claim.claimed) throw nameTaken();
 
@@ -177,6 +179,7 @@ export async function publishRedirect(
 
 /**
  * sourceUrl のページを AI が要約した記事を公開する。同じ名前のページがあれば置き換える。
+ * title が無ければ、AI が付けた題にする。
  * 使用量は、頼んだ人（user）が登録した sigw の個人トークンの分になる
  */
 export async function publishSummary(
@@ -184,6 +187,7 @@ export async function publishSummary(
   user: User,
   pageName: string,
   sourceUrl: string,
+  title: string | null = null,
 ): Promise<{ page: Page; url: string; isNew: boolean; truncated: boolean }> {
   assertValidName(pageName);
   // 要約は料金がかかるので、公開できないと分かることは先に確かめる
@@ -203,6 +207,7 @@ export async function publishSummary(
   const article = buildArticlePage(
     withSourceFooter(markdown, sourceUrl, fetchedAt),
     source.title || pageName,
+    title,
   );
 
   const claim = await deps.pages.claim({
@@ -214,6 +219,7 @@ export async function publishSummary(
     now: deps.now().toISOString(),
     tokenLabel: null,
     redirectUrl: null,
+    sourceUrl,
   });
   if (!claim.claimed) throw nameTaken();
 
@@ -224,6 +230,47 @@ export async function publishSummary(
   };
   const result = await placePage(deps, pageName, [index], claim);
   return { ...result, truncated: source.truncated };
+}
+
+/**
+ * ページのタイトルを変える。一覧のカードと管理画面に出る題が変わる。
+ * Nakamaba が HTML を作ったページ（リダイレクトと要約した記事）は、ページの中の題も書き換える
+ */
+export async function retitlePage(
+  deps: Deps,
+  user: User,
+  pageName: string,
+  title: string,
+): Promise<{ page: Page; url: string }> {
+  assertValidName(pageName);
+  const page = await deps.pages.get(pageName);
+  if (!page) throw new HttpError(404, 'page_not_found', 'ページが見つかりません。');
+  if (!canModify(user, page)) {
+    throw new HttpError(
+      403,
+      'forbidden',
+      'このページのタイトルを変えられるのは、公開した人と Admin だけです。',
+    );
+  }
+  if (!(await deps.pages.setTitle(page, title))) {
+    throw new HttpError(
+      409,
+      'retitle_conflict',
+      'ほかの操作と重なったため、タイトルを変えられませんでした。もう一度試してください。',
+    );
+  }
+
+  const indexKey = `${pageName}/index.html`;
+  if (page.redirectUrl) {
+    await deps.siteFiles.put(indexKey, renderRedirectPage(page.redirectUrl, title), HTML);
+  } else if (page.sourceUrl) {
+    const html = (await deps.siteFiles.read(indexKey)).toString('utf8');
+    await deps.siteFiles.put(indexKey, retitleArticleHtml(html, title), HTML);
+  }
+
+  await writeStaticPages(deps);
+  await deps.cdn.invalidate([`/${pageName}/*`, '/index.html', '/']);
+  return { page: { ...page, title }, url: pageUrl(deps, pageName) };
 }
 
 /**

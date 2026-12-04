@@ -1,10 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { HttpError } from '../../src/app/http.ts';
-import {
-  parseRedirectTitle,
-  parseRedirectUrl,
-  renderRedirectPage,
-} from '../../src/app/redirect-page.ts';
+import { parsePageTitle } from '../../src/app/page-title.ts';
+import { parseRedirectUrl, renderRedirectPage } from '../../src/app/redirect-page.ts';
 
 function codeOf(action: () => unknown): string {
   try {
@@ -40,23 +37,23 @@ describe('parseRedirectUrl', () => {
   });
 });
 
-describe('parseRedirectTitle', () => {
+describe('parsePageTitle', () => {
   it('空か無ければページ名にする', () => {
-    expect(parseRedirectTitle(undefined, 'jump')).toBe('jump');
-    expect(parseRedirectTitle('   ', 'jump')).toBe('jump');
+    expect(parsePageTitle(undefined, 'jump')).toBe('jump');
+    expect(parsePageTitle('   ', 'jump')).toBe('jump');
   });
 
   it('空白をまとめて 1 行にする', () => {
-    expect(parseRedirectTitle(' 友人の\n ブログ ', 'jump')).toBe('友人の ブログ');
+    expect(parsePageTitle(' 友人の\n ブログ ', 'jump')).toBe('友人の ブログ');
   });
 
   it('200 文字までは通し、超えたら 400 にする', () => {
-    expect(parseRedirectTitle('あ'.repeat(200), 'jump')).toHaveLength(200);
-    expect(codeOf(() => parseRedirectTitle('あ'.repeat(201), 'jump'))).toBe('invalid_title');
+    expect(parsePageTitle('あ'.repeat(200), 'jump')).toHaveLength(200);
+    expect(codeOf(() => parsePageTitle('あ'.repeat(201), 'jump'))).toBe('invalid_title');
   });
 
   it('文字列でなければ 400 にする', () => {
-    expect(codeOf(() => parseRedirectTitle(1, 'jump'))).toBe('invalid_title');
+    expect(codeOf(() => parsePageTitle(1, 'jump'))).toBe('invalid_title');
   });
 });
 
